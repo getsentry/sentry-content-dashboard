@@ -8,18 +8,19 @@ afterEach(() => { vi.unstubAllGlobals(); });
 function card({ slug, title, date, description = 'A story', image = `/_astro/${slug}.webp` }: {
   slug: string; title: string | null; date: string | null; description?: string; image?: string | null;
 }) {
-  return `<div data-original-index="0">
-    <a href="/customers/${slug}/" class="customer-tile block relative bg-white rounded-lg">
-      <div class="relative w-full h-[137px] overflow-hidden">
-        ${image === null ? '' : `<img src="${image}" alt="${slug}" loading="lazy" class="w-full">`}
+  return `<li class="stories__card h-full" data-search-text="${slug}" data-astro-cid-br7tcu2c>
+    <article class="content-card press-shadow is-linked h-full" data-astro-cid-fuvqeg2w>
+      <div class="content-card__face"><div class="content-card__media" style="background: white;">
+        ${image === null ? '' : `<img src="${image}" alt="${slug} logo" loading="lazy" class="h-auto max-h-16">`}
       </div>
-      <div class="p-4 flex flex-col gap-2 flex-1">
-        ${title === null ? '' : `<h3 class="text-[20px] font-semibold leading-[1.5] text-[#333232]"> ${title} </h3>`}
-        ${date === null ? '' : `<p class="text-[14px] font-medium uppercase leading-[1.25] text-[#333232]"> ${date} </p>`}
-        <p class="text-[14px] font-normal leading-[1.25] text-[#333232]"> ${description} </p>
-      </div>
-    </a>
-  </div>`;
+      <div class="content-card__body">
+        ${title === null ? '' : `<h3 class="content-card__title"> ${title} </h3>`}
+        <p class="content-card__text"> ${description} </p>
+        <div class="content-card__footer">${date === null ? '' : `<time class="stories__date"> ${date} </time>`}</div>
+      </div></div>
+      <a aria-label="${slug}" class="content-card__link" data-link-href="/customers/${slug}/" href="/customers/${slug}/"></a>
+    </article>
+  </li>`;
 }
 const listing = (cards: string[]) => `<html><body><main>${cards.join('\n')}</main></body></html>`;
 const serve = (html: string, status = 200) =>
@@ -70,6 +71,8 @@ test.each([
   ['September 25, 2026', '2026-09-25T00:00:00.000Z'],
   ['Sep. 25 2026', '2026-09-25T00:00:00.000Z'],
   ['JAN 1, 2020', '2020-01-01T00:00:00.000Z'],
+  ['AUG 12 2025', '2025-08-12T00:00:00.000Z'],
+  ['SEP 3 2026', '2026-09-03T00:00:00.000Z'],
 ])('reads %s as %s', (value, expected) => {
   expect(parseListingDate(value)).toBe(expected);
 });
@@ -138,13 +141,25 @@ test('a story listed twice is kept once', () => {
   expect(stories[0].title).toBe('Acme');
 });
 
-test('unrelated links are not mistaken for story cards', () => {
+test('logo wall tiles and unrelated links are not mistaken for story cards', () => {
   const stories = parseStories(`<html>
     <a href="/customers/" class="nav-link">All customer stories</a>
-    <a href="/pricing/" class="customer-tile"><h3>Pricing</h3><p class="uppercase">Feb 2, 2026</p></a>
-    ${card({ slug: 'acme', title: 'Acme', date: 'Feb 2, 2026' })}
+    <li class="logo-wall__card h-full"><article aria-label="Acme" class="content-card">
+      <img src="/_astro/logo-acme.webp"><a href="/customers/acme/"></a></article></li>
+    <li class="stories__card h-full"><article><h3>Pricing</h3><time>Feb 2 2026</time>
+      <a href="/pricing/"></a></article></li>
+    ${card({ slug: 'acme', title: 'Acme', date: 'FEB 2 2026' })}
   </html>`);
   expect(stories.map(story => story.url)).toEqual(['https://sentry.io/customers/acme/']);
+  expect(stories[0].title).toBe('Acme');
+});
+
+test('a card missing its link does not inherit the next card\'s', () => {
+  const stories = parseStories(listing([
+    card({ slug: 'linked', title: 'Linked', date: 'Feb 3, 2026' }).replace(/<a [^>]*><\/a>/, ''),
+    card({ slug: 'other', title: 'Other', date: 'Feb 4, 2026' }),
+  ]));
+  expect(stories.map(story => story.id)).toEqual(['customers-other']);
 });
 
 test('the source serves stories newest first', async () => {

@@ -6,7 +6,7 @@ const LISTING_URL = `${SENTRY_BASE_URL}/customers/`;
 
 // Each customer story carries its publish date on the listing page, alongside
 // the title, summary and card image, so one request describes every story. The
-// dates are only rendered as text ("Aug 12, 2025"); the page exposes no
+// dates are only rendered as text ("AUG 12 2025"); the page exposes no
 // structured date, and neither the sitemap nor the story pages carry one.
 export async function load() {
   const response = await fetch(LISTING_URL, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
@@ -32,13 +32,21 @@ interface ParsedStory {
 }
 
 // Cards look like:
-//   <a href="/customers/<slug>/" class="customer-tile ...">
-//     <div ...><img src="<thumbnail>" ...></div>
-//     <div ...><h3 ...>title</h3>
-//       <p class="... uppercase ...">Aug 12, 2025</p>
-//       <p class="... font-normal ...">summary</p>
-const CARD = /<a href="(\/customers\/[^"/]+\/?)"[^>]*class="[^"]*customer-tile/g;
-const CARD_LENGTH = 2500;
+//   <li class="stories__card ...">
+//     <article ...>
+//       <div class="content-card__media"><img src="<thumbnail>" ...></div>
+//       <div class="content-card__body">
+//         <h3 class="content-card__title">title</h3>
+//         <p class="content-card__text">summary</p>
+//         <time class="stories__date">AUG 12 2025</time>
+//       </div>
+//       <a ... href="/customers/<slug>/"></a>
+//     </article>
+//   </li>
+// The page also has a logo wall linking to the same stories; its cards are
+// <li class="logo-wall__card"> and carry no title or date, so they're ignored.
+const CARD = /<li[^>]*class="[^"]*\bstories__card\b[^"]*"/g;
+const CARD_LENGTH = 5000;
 
 export function parseStories(html: string): ParsedStory[] {
   const stories: ParsedStory[] = [];
@@ -48,28 +56,29 @@ export function parseStories(html: string): ParsedStory[] {
     const start = match.index + match[0].length;
     // Bound each card by its own closing tag, by where the next card starts and
     // by a maximum length, so a card missing a field can never read its
-    // neighbour's title, date or image instead of being skipped.
-    const closing = html.indexOf('</a>', start);
+    // neighbour's title, date, link or image instead of being skipped.
+    const closing = html.indexOf('</li>', start);
     const card = html.slice(start, Math.min(
       closing === -1 ? html.length : closing,
       cards[index + 1]?.index ?? html.length,
       start + CARD_LENGTH,
     ));
+    const path = card.match(/<a[^>]*\shref="(\/customers\/[^"/]+\/?)"/)?.[1];
     const title = text(card.match(/<h3[^>]*>([\s\S]*?)<\/h3>/)?.[1]);
-    const published = parseListingDate(text(card.match(/<p[^>]*class="[^"]*\buppercase\b[^"]*"[^>]*>([\s\S]*?)<\/p>/)?.[1]));
-    if (!title || !published) continue;
+    const published = parseListingDate(text(card.match(/<time[^>]*>([\s\S]*?)<\/time>/)?.[1]));
+    if (!path || !title || !published) continue;
 
-    const url = new URL(match[1], SENTRY_BASE_URL).href;
+    const url = new URL(path, SENTRY_BASE_URL).href;
     if (seen.has(url)) continue;
     seen.add(url);
 
     const image = card.match(/<img[^>]+src="([^"]+)"/)?.[1];
     const thumbnail = image ? new URL(image, SENTRY_BASE_URL).href : undefined;
     stories.push({
-      id: `customers-${match[1].replace(/\/+$/, '').split('/').pop()}`,
+      id: `customers-${path.replace(/\/+$/, '').split('/').pop()}`,
       url,
       title,
-      description: text(card.match(/<p[^>]*class="[^"]*\bfont-normal\b[^"]*"[^>]*>([\s\S]*?)<\/p>/)?.[1]) || '',
+      description: text(card.match(/<p[^>]*class="[^"]*\bcontent-card__text\b[^"]*"[^>]*>([\s\S]*?)<\/p>/)?.[1]) || '',
       publishedAt: published,
       ...(thumbnail ? { thumbnail } : {}),
       source: 'customers',
@@ -80,7 +89,7 @@ export function parseStories(html: string): ParsedStory[] {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-// "Aug 12, 2025" -> UTC midnight, so the date never shifts with server timezone.
+// "AUG 12 2025" or "Aug 12, 2025" -> UTC midnight, so the date never shifts with server timezone.
 export function parseListingDate(value: string | undefined): string | undefined {
   const match = value?.match(/^([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})$/i);
   if (!match) return undefined;
